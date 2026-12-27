@@ -1,0 +1,15 @@
+# 语法终检  —  2026-12-27 21:17:20
+
+## py_compile
+  OK  zwz/trainer/opd_grpo_trainer.py
+  OK  zwz/train/train_opd_tvg.py
+  OK  test_gating.py
+  OK  test_argv.py
+  OK  apply_patch.py
+  OK  fix_review.py
+  OK  fix_scripts.py
+
+## bash -n
+  OK  scripts/run_opd_tvg.sh
+  OK  scripts/_v5_base.sh
+  OK  run_ablation_quality_v1.sh

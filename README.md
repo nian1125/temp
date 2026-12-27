@@ -45,3 +45,17 @@ bash scripts/run_opd_tvg_h20_v4_controller.sh   # v4real-m005
 | `data/train_reviewed_393_charades_style.jsonl` | 393 | 扩展训练集（charades-style 标注，含 2 条 span 越界已修复） |
 
 每行含 `video_path / query / span / duration / source`；视频本体较大未上传（来源 TimeLens-100K）。
+
+---
+
+## v5 快照（2026-12-27 新增）
+
+| 目录 | controller | r̄T 来源 | 说明 |
+|---|---|---|---|
+| [`v5-mainline/`](v5-mainline/) | `paper` | `forced` 组级估计 | **当前主流生产代码**，margin=+0.05，含 `pure_grpo_guard` |
+| [`v5-quality-v1/`](v5-quality-v1/) | **`quality_v1`** | **`generate` 独立采样** | **消融**：三档权重 + 技术失败关闭蒸馏 + hybrid 降本 |
+
+两者 **base / lr / steps / 数据完全相同**，只差控制器与教师打分方式，
+用于对照「独立 generate 打分 + quality_v1 三档权重」是否优于「forced 打分 + paper 二档」。
+
+详见各目录 README。

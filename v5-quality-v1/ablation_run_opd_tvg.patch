@@ -1,0 +1,63 @@
+--- /apdcephfs/cq_250t_ceph/zhenjunchen/code/Temporal-ZwZ-v5/scripts/run_opd_tvg.sh	2026-12-13 14:44:57.788171834 +0800
++++ scripts/run_opd_tvg.sh	2026-12-27 21:13:06.570173508 +0800
+@@ -117,6 +117,19 @@
+ max_grad_norm="1.0"     # HF默认1.0。v3/v4实测 grad_norm 常年7~10 → 每步被裁7~10倍,
+                         # 有效lr≈1e-7, 且loss权重只影响方向不影响步长(权重消融因此无意义)
+ warmup_steps=0
++lr_scheduler_type="${V5_SCHED:-constant}"   # [§1修复] 原写死 constant; 默认仍 constant
++print_effective_config="${ABL_PRINT_CFG:-True}"   # [§1修复] 打印实例化后的最终配置
++# ---- [§1修复] quality_v1 / generate 新增 9 项 ----
++quality_v1_margin="${ABL_MARGIN:-0.05}"
++quality_v1_t_min="${ABL_T_MIN:-0.4}"
++quality_v1_t_dead="${ABL_T_DEAD:-0.6}"
++quality_v1_lambda_no_edge="${ABL_W0:-0.0}"
++quality_v1_lambda_normal="${ABL_W1:-1.0}"
++quality_v1_lambda_dead="${ABL_W2:-2.0}"
++teacher_tiou_hybrid="${ABL_HYBRID:-False}"
++teacher_gen_oom_backoff="${ABL_OOM_BACKOFF:-True}"
++teacher_gen_min_chunk="${ABL_MIN_CHUNK:-1}"
++# ---- [§1修复] 结束 ----
+ max_steps=300
+ save_steps=50
+ save_total_limit=20
+@@ -192,7 +205,20 @@
+     --teacher_prompt_file) teacher_prompt_file="$2"; shift 2 ;;
+     --ema_decay)        ema_decay="$2"; shift 2 ;;
+     --teacher_tiou_mode)          teacher_tiou_mode="$2"; shift 2 ;;
++    --print_effective_config)    print_effective_config="$2"; shift 2 ;;
+     --teacher_gen_max_new_tokens) teacher_gen_max_new_tokens="$2"; shift 2 ;;
++    --lr_scheduler_type)          lr_scheduler_type="$2"; shift 2 ;;
++    # ---- [§1修复] 新增 9 项, 未知参数仍然报错退出 ----
++    --quality_v1_margin)          quality_v1_margin="$2"; shift 2 ;;
++    --quality_v1_t_min)           quality_v1_t_min="$2"; shift 2 ;;
++    --quality_v1_t_dead)          quality_v1_t_dead="$2"; shift 2 ;;
++    --quality_v1_lambda_no_edge)  quality_v1_lambda_no_edge="$2"; shift 2 ;;
++    --quality_v1_lambda_normal)   quality_v1_lambda_normal="$2"; shift 2 ;;
++    --quality_v1_lambda_dead)     quality_v1_lambda_dead="$2"; shift 2 ;;
++    --teacher_tiou_hybrid)        teacher_tiou_hybrid="$2"; shift 2 ;;
++    --teacher_gen_oom_backoff)    teacher_gen_oom_backoff="$2"; shift 2 ;;
++    --teacher_gen_min_chunk)      teacher_gen_min_chunk="$2"; shift 2 ;;
++    # ---- [§1修复] 结束 ----
+     --teacher_gate_mode)          teacher_gate_mode="$2"; shift 2 ;;
+     --dead_rescue_norm)           dead_rescue_norm="$2"; shift 2 ;;
+     --jsd_token_focus)            jsd_token_focus="$2"; shift 2 ;;
+@@ -356,9 +382,18 @@
+   --freeze_vision_tower True \
+   --freeze_llm False \
+   --freeze_merger False \
+-  --lr_scheduler_type constant \
++  --lr_scheduler_type "${lr_scheduler_type}" \
+   --learning_rate "${learning_rate}" \
+   --warmup_steps "${warmup_steps}" \
++  --quality_v1_margin "${quality_v1_margin}" \
++  --quality_v1_t_min "${quality_v1_t_min}" \
++  --quality_v1_t_dead "${quality_v1_t_dead}" \
++  --quality_v1_lambda_no_edge "${quality_v1_lambda_no_edge}" \
++  --quality_v1_lambda_normal "${quality_v1_lambda_normal}" \
++  --quality_v1_lambda_dead "${quality_v1_lambda_dead}" \
++  --teacher_tiou_hybrid "${teacher_tiou_hybrid}" \
++  --teacher_gen_oom_backoff "${teacher_gen_oom_backoff}" \
++  --teacher_gen_min_chunk "${teacher_gen_min_chunk}" \
+   --num_train_epochs "${epochs}" \
+   --per_device_train_batch_size "${batch_per_device}" \
+   --gradient_accumulation_steps "${grad_accum_steps}" \

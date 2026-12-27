@@ -1,0 +1,31 @@
+# verify_v2.py  —  2026-12-27 21:57:11
+# 复核自带: 12 分流用例 + 3 启动场景(打 patch 前后对比)
+
+PASS: applied patch to clean v2 source in a temporary directory, syntax checked.
+Before patch: full dispatched method, with synthetic scores
+normal {'lam': [2.0], 'valid': [True], 'n': 9, 'status': True, 'lines': 2, 'log_w0': [0.0]}
+T_nan {'lam': [1.0], 'valid': [False], 'n': 9, 'status': True, 'lines': 2, 'log_w0': [1.0]}
+paper UnboundLocalError: local variable '_rt' referenced before assignment
+off UnboundLocalError: local variable '_rt' referenced before assignment
+After patch: full dispatched method, with synthetic scores
+PASS normal [2.0] n= 1
+PASS hybrid [2.0, 1.0] n= 2
+PASS T_nan [0.0] n= 1
+PASS T_out-of-range [0.0] n= 1
+PASS S_nan [0.0] n= 1
+PASS gen_failed [0.0] n= 1
+PASS missing_teacher [0.0] n= 1
+PASS noids [0.0] n= 1
+PASS duplicate_count [0.0] n= 1
+PASS paper [2.0] n= 0
+PASS off None n= 0
+PASS boundaries [0.0, 1.0, 1.0, 2.0] n= 4
+Before patch: command replay (no preflight/model/training)
+8e-7 default {'learning_rate': '1e-6', 'lr_scheduler_type': 'constant_with_warmup', 'warmup_steps': '0', 'max_steps': '75', 'teacher_tiou_mode': 'generate', 'teacher_tiou_hybrid': 'False', 'adaptive_controller': 'quality_v1', 'quality_v1_lambda_dead': '2.0', 'teacher_gen_oom_backoff': 'True', 'teacher_gen_min_chunk': '1', 'dead_rescue_enabled': 'False', 'model_name_or_path': 'MODEL'}
+6.7e-7 overrides {'learning_rate': '1e-6', 'lr_scheduler_type': 'constant_with_warmup', 'warmup_steps': '0', 'max_steps': '75', 'teacher_tiou_mode': 'generate', 'teacher_tiou_hybrid': 'True', 'adaptive_controller': 'quality_v1', 'quality_v1_lambda_dead': '2.0', 'teacher_gen_oom_backoff': 'True', 'teacher_gen_min_chunk': '1', 'dead_rescue_enabled': 'False', 'model_name_or_path': 'MODEL'}
+6.7e-7 default {'learning_rate': '1e-6', 'lr_scheduler_type': 'constant_with_warmup', 'warmup_steps': '0', 'max_steps': '75', 'teacher_tiou_mode': 'generate', 'teacher_tiou_hybrid': 'False', 'adaptive_controller': 'quality_v1', 'quality_v1_lambda_dead': '2.0', 'teacher_gen_oom_backoff': 'True', 'teacher_gen_min_chunk': '1', 'dead_rescue_enabled': 'False', 'model_name_or_path': 'MODEL'}
+After patch: command replay
+8e-7 default {'learning_rate': '8e-7', 'lr_scheduler_type': 'constant', 'warmup_steps': '0', 'max_steps': '75', 'teacher_tiou_mode': 'generate', 'teacher_tiou_hybrid': 'False', 'adaptive_controller': 'quality_v1', 'quality_v1_lambda_dead': '2.0', 'teacher_gen_oom_backoff': 'True', 'teacher_gen_min_chunk': '1', 'dead_rescue_enabled': 'False', 'model_name_or_path': 'MODEL'}
+6.7e-7 overrides {'learning_rate': '6.7e-7', 'lr_scheduler_type': 'constant', 'warmup_steps': '0', 'max_steps': '4', 'teacher_tiou_mode': 'generate', 'teacher_tiou_hybrid': 'True', 'adaptive_controller': 'quality_v1', 'quality_v1_lambda_dead': '1.5', 'teacher_gen_oom_backoff': 'False', 'teacher_gen_min_chunk': '2', 'dead_rescue_enabled': 'False', 'model_name_or_path': 'MODEL'}
+6.7e-7 default {'learning_rate': '6.7e-7', 'lr_scheduler_type': 'constant', 'warmup_steps': '0', 'max_steps': '75', 'teacher_tiou_mode': 'generate', 'teacher_tiou_hybrid': 'False', 'adaptive_controller': 'quality_v1', 'quality_v1_lambda_dead': '2.0', 'teacher_gen_oom_backoff': 'True', 'teacher_gen_min_chunk': '1', 'dead_rescue_enabled': 'False', 'model_name_or_path': 'MODEL'}
+PASS: 12 mocked controller cases and 3 repaired CLI scenarios. This is not a distributed training test.

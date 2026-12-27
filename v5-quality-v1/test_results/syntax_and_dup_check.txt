@@ -1,0 +1,21 @@
+# 语法终检  —  2026-12-27 21:57:12
+
+## py_compile
+  OK  zwz/trainer/opd_grpo_trainer.py
+  OK  zwz/train/train_opd_tvg.py
+  OK  test_gating.py
+  OK  test_argv.py
+  OK  verify_v2.py
+
+## bash -n
+  OK  scripts/run_opd_tvg.sh
+  OK  scripts/_v5_base.sh
+  OK  run_ablation_quality_v1.sh
+
+## 重复检查(patch 后)
+  文件行数 2620 (v2 原 2689)
+  OK  self.quality_v1_margin = float                 1 次(期望 1)
+  OK  self._qv1_stats = {                            1 次(期望 1)
+  OK  "qv1_teacher_tiou", "qv1_student_tiou"         1 次(期望 1)
+  OK  lambda_adapt 3 处 = qv1初值 + qv1终值 + paper(非重复)
+  OK  顶层孤立 if _qv1_warned 已删(paper/off 不再 UnboundLocalError)

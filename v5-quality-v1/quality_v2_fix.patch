@@ -1,0 +1,322 @@
+--- a/zwz/trainer/opd_grpo_trainer.py
++++ b/zwz/trainer/opd_grpo_trainer.py
+@@ -436,29 +436,6 @@
+         self.teacher_gen_min_chunk = max(1, int(teacher_gen_min_chunk))
+         # 记录本轮 teacher 评分失败的 group -> 这些组关闭蒸馏
+         self._teacher_tiou_failed_gkeys = set()
+-        self._qv1_warned = False
+-        self._qv1_stats = {"w0": 0, "w1": 0, "w2": 0, "n": 0,
+-                           "T_sum": 0.0, "S_sum": 0.0, "cnt": 0, "failed": 0}
+-        # ================= [消融 quality_v1] 结束 =================
+-
+-        # ================= [消融 quality_v1] =================
+-        # 三个阈值全部可配置:
+-        #   margin : T <= S + margin            -> weight = lambda_no_edge (0.0)
+-        #   t_min  : T <  t_min                 -> weight = lambda_no_edge (0.0)
+-        #   t_dead : all_zero 且 T >= t_dead    -> weight = lambda_dead   (2.0)
+-        #   否则                                -> weight = lambda_normal (1.0)
+-        self.quality_v1_margin = float(quality_v1_margin)
+-        self.quality_v1_t_min = float(quality_v1_t_min)
+-        self.quality_v1_t_dead = float(quality_v1_t_dead)
+-        self.quality_v1_lambda_no_edge = float(quality_v1_lambda_no_edge)
+-        self.quality_v1_lambda_dead = float(quality_v1_lambda_dead)
+-        self.quality_v1_lambda_normal = float(quality_v1_lambda_normal)
+-        # hybrid: 仅对 all-zero 组用 generate, 其余组用 forced(便宜)
+-        self.teacher_tiou_hybrid = bool(teacher_tiou_hybrid)
+-        self.teacher_gen_oom_backoff = bool(teacher_gen_oom_backoff)
+-        self.teacher_gen_min_chunk = max(1, int(teacher_gen_min_chunk))
+-        # 记录本轮 teacher 评分失败的 group -> 这些组关闭蒸馏
+-        self._teacher_tiou_failed_gkeys = set()
+         self._last_teacher_gen_map = {}
+         self._last_teacher_gen_counts = {}
+         self._qv1_warned = False
+@@ -636,10 +613,6 @@
+         "generation_block_id", "teacher_cache_reused",
+         "teacher_tiou_gen_mean", "teacher_gate_applied", "jsd_focus_frac",
+         "ctrl_lambda_mean", "ctrl_lambda_zero_frac", "ctrl_lambda_dead_frac",
+-        # ---- [消融 quality_v1] ----
+-        "qv1_teacher_tiou", "qv1_student_tiou", "qv1_ability_gap",
+-        "qv1_w0_frac", "qv1_w1_frac", "qv1_w2_frac", "qv1_teacher_failed_frac",
+-        # ---- [消融 quality_v1] 结束 ----
+         # ---- [消融 quality_v1] ----
+         "qv1_teacher_tiou", "qv1_student_tiou", "qv1_ability_gap",
+         "qv1_w0_frac", "qv1_w1_frac", "qv1_w2_frac", "qv1_teacher_failed_frac",
+@@ -1163,7 +1136,7 @@
+ 
+                     t_ids = d.get("teacher_input_ids", None)
+                     if t_ids is None:
+-                        local[gkey] = [0.0, 1]
++                        local[gkey] = [0.0, 0]  # missing teacher input, not a model answer
+                         continue
+                     t_ids = t_ids.unsqueeze(0).to(device)
+                     t_mask = d.get("teacher_attention_mask", None)
+@@ -1406,6 +1379,9 @@
+         )
+         # [消融] 本轮 teacher 评分失败的 group 集合(每次 rollout 重置)
+         self._teacher_tiou_failed_gkeys = set()
++        if (os.environ.get("OPD_PURE_GRPO") == "1" and self.adaptive_controller == "off"
++                and self.kl_weight_start == 0 and self.kl_weight_end == 0):
++            _need_teacher_tiou = False
+         if _need_teacher_tiou and gt_spans is not None:
+             _use_gen = (self.teacher_tiou_mode == "generate")
+             _rf = max(1, result["advantages"].shape[0] // len(inputs))
+@@ -1477,6 +1453,23 @@
+                     _tt = list(_tt_forced)
+                     _src = ["forced"] * len(inputs)
+ 
++            if self.adaptive_controller == "quality_v1" and _tt is not None:
++                # Absence of teacher input or a missing/duplicated generation is
++                # a technical failure, not evidence that the model got tIoU 0.
++                expected = ((self.teacher_rollout_n or self.num_generations)
++                            if self.teacher_rollout_mode == "sample" else 1)
++                for i, row in enumerate(inputs):
++                    key = self._group_key(row)
++                    if (not bool(result["teacher_valid"][i].item())
++                            or row.get("teacher_input_ids") is None
++                            or (_src[i] == "generate"
++                                and self._last_teacher_gen_counts.get(key, 0) != expected)):
++                        self._teacher_tiou_failed_gkeys.add(key)
++                for i, row in enumerate(inputs):
++                    if self._group_key(row) in self._teacher_tiou_failed_gkeys:
++                        _src[i] = "failed"
++                        _tt[i] = 0.0
++
+             _tt_t = torch.tensor(_tt, dtype=torch.float32)
+             result["teacher_tiou_gen"] = _tt_t.repeat_interleave(_rf, dim=0)
+             # [§3修复] score_source 随 shuffle/split 对齐(0=generate 1=forced 2=failed)
+@@ -1559,8 +1552,9 @@
+             _src_ok = torch.ones(_n_rows, dtype=torch.bool)
+             if _sc is not None:
+                 _scf = _sc.detach().float().cpu().reshape(-1)
+-                if _scf.numel() == _n_rows:
+-                    _src_ok = _scf < 1.5          # 0=generate 1=forced 2=failed
++                if _scf.numel() != _n_rows:
++                    raise RuntimeError("[QV1] teacher_score_source length mismatch")
++                _src_ok = (_scf == 0.0) | (_scf == 1.0)
+             _valid = _finite & _inrange & _notfail & _src_ok
+ 
+             # 优先级 1: 教师无优势 或 教师本身太弱 -> 不蒸馏
+@@ -1648,84 +1642,6 @@
+                     print(f"[QV1-G] g={_gi} T={_v['T']:.4f} S={_v['S']:.4f} "
+                           f"az={int(_v['az'])} src={int(_v['src'])} "
+                           f"valid={int(_v['valid'])} -> w={_v['w']}", flush=True)
+-        if self.accelerator.is_main_process and not self._qv1_warned:
+-            self._qv1_warned = True
+-            print(f"[QV1] 警告: controller=quality_v1 但缺少统计 "
+-                  f"(teacher_tiou_gen={_rt is not None}, group_reward_mean={_rs is not None})",
+-                  flush=True)
+-
+-        # ==============================================================
+-        # [消融] quality_v1 控制器
+-        #   T = 教师组平均 tIoU (generate 口径, 真实独立采样)
+-        #   S = 学生组平均 tIoU
+-        #   if T <= S + margin  or  T < t_min:      weight = 0.0
+-        #   elif all_zero and T >= t_dead:           weight = 2.0
+-        #   else:                                    weight = 1.0
+-        # 三个阈值均可配置。权重只应用一次(走 _lam_in 分支, 与 dead_rescue 互斥)。
+-        # 教师评分失败的组 -> weight = 0 (关闭蒸馏)。
+-        # ==============================================================
+-        if self.adaptive_controller == "quality_v1":
+-            _rt = result.get("teacher_tiou_gen", None)
+-            _rs = result.get("group_reward_mean", None)
+-            _az = result.get("group_all_zero", None)
+-            _tf = result.get("teacher_tiou_failed", None)
+-            if _rt is not None and _rs is not None:
+-                _rs = _rs.detach().float().cpu()
+-                _rt = _rt.detach().float().cpu()
+-                _n = min(_rt.numel(), _rs.numel())
+-                _rt, _rs = _rt[:_n], _rs[:_n]
+-                _azb = (_az.detach().bool().cpu()[:_n] if _az is not None
+-                        else torch.zeros(_n, dtype=torch.bool))
+-                _tfb = (_tf.detach().float().cpu()[:_n] > 0.5 if _tf is not None
+-                        else torch.zeros(_n, dtype=torch.bool))
+-
+-                _m = self.quality_v1_margin
+-                _tmin = self.quality_v1_t_min
+-                _tdead = self.quality_v1_t_dead
+-                _w0 = self.quality_v1_lambda_no_edge
+-                _w1 = self.quality_v1_lambda_normal
+-                _w2 = self.quality_v1_lambda_dead
+-
+-                # 优先级 1: 教师无优势 或 教师本身太弱 -> 不蒸馏
+-                _no_edge = (_rt <= _rs + _m) | (_rt < _tmin)
+-                lam = torch.full((_n,), _w1, dtype=torch.float32)
+-                lam[_no_edge] = _w0
+-                # 优先级 2: 学生全零 且 教师足够强 -> 加倍
+-                _dead = (~_no_edge) & _azb & (_rt >= _tdead)
+-                lam[_dead] = _w2
+-                # 教师评分失败 -> 关闭该组蒸馏(最高优先级, 覆盖上面所有判定)
+-                lam[_tfb] = _w0
+-                result["lambda_adapt"] = lam
+-
+-                # ---- 全局统计(跨卡 all-gather 后算占比) ----
+-                _st = self._qv1_stats
+-                _st["w0"] += int((lam == _w0).sum().item())
+-                _st["w1"] += int((lam == _w1).sum().item())
+-                _st["w2"] += int((lam == _w2).sum().item())
+-                _st["n"] += int(lam.numel())
+-                _st["failed"] += int(_tfb.sum().item())
+-                _st["T_sum"] += float(_rt.sum().item())
+-                _st["S_sum"] += float(_rs.sum().item())
+-                _st["cnt"] += int(_n)
+-                if self.accelerator.is_main_process:
+-                    _tot = max(1, _st["n"])
+-                    print(f"[QV1] step={getattr(self.state,'global_step',-1)} "
+-                          f"T={_rt.mean().item():.4f} S={_rs.mean().item():.4f} "
+-                          f"gap={(float(_st['T_sum'])-float(_st['S_sum']))/max(1,_st['cnt']):+.4f} "
+-                          f"w0={_st['w0']/_tot:.3f} w1={_st['w1']/_tot:.3f} w2={_st['w2']/_tot:.3f} "
+-                          f"failed={_st['failed']/_tot:.3f} "
+-                          f"(margin={_m} t_min={_tmin} t_dead={_tdead})", flush=True)
+-                # 逐组明细(便于核对判定)
+-                if self.accelerator.is_main_process and getattr(self.state, "global_step", -1) < 3:
+-                    for _i in range(min(8, _n)):
+-                        print(f"[QV1-G] i={_i} T={_rt[_i].item():.4f} S={_rs[_i].item():.4f} "
+-                              f"az={int(_azb[_i].item())} tfail={int(_tfb[_i].item())} "
+-                              f"-> w={lam[_i].item()}", flush=True)
+-            elif self.accelerator.is_main_process and not self._qv1_warned:
+-                self._qv1_warned = True
+-                print(f"[QV1] 警告: controller=quality_v1 但缺少统计 "
+-                      f"(teacher_tiou_gen={_rt is not None}, group_reward_mean={_rs is not None}) "
+-                      f"-> 本次退化为 λ≡1", flush=True)
+ 
+         if self.adaptive_controller == "paper":
+             _rt = result.get("teacher_tiou_gen", None)
+@@ -1948,6 +1864,8 @@
+         # 不会和 rescue 的 dead_rescue_multiplier 重复加权。
+         _lam_in = (inputs.get("lambda_adapt", None)
+                    if self.adaptive_controller in ("paper", "quality_v1") else None)
++        if self.adaptive_controller == "quality_v1" and _lam_in is None:
++            raise RuntimeError("[QV1] lambda_adapt lost before loss computation")
+         _skip_local = bool(
+             _lam_in is not None and self.controller_skip_zero and float(_lam_in.abs().sum()) == 0.0
+         )
+@@ -1961,9 +1879,15 @@
+                 # 任一卡需要蒸馏(=1) → 全卡都不跳, 保证 gather 调用次数一致
+                 _skip_by_ctrl = (_flag.item() == 0.0)
+             except Exception:
++                if self.adaptive_controller == "quality_v1":
++                    raise
+                 _skip_by_ctrl = False
+         if _skip_by_ctrl:
+             self._metrics["train" if self.model.training else "eval"]["ctrl_skip_teacher"].append(1.0)
++        if (self.adaptive_controller == "quality_v1" and not _skip_by_ctrl
++                and (self.kl_weight_start > 0 or self.kl_weight_end > 0)
++                and (not has_teacher or "teacher_prompt_ids" not in inputs)):
++            raise RuntimeError("[QV1] teacher view missing before JSD; refusing clean fallback")
+         if has_teacher and (self.kl_weight_start > 0 or self.kl_weight_end > 0) and not _skip_by_ctrl:
+             if "teacher_prompt_ids" in inputs:
+                 teacher_input_ids = torch.cat([inputs["teacher_prompt_ids"], completion_ids], dim=1)
+@@ -2238,6 +2162,10 @@
+                 if _lam_in is not None:
+                     lam_s = _lam_in.to(per_sample_jsd.device).float().reshape(-1)
+                     if lam_s.numel() != per_sample_jsd.numel():
++                        if self.adaptive_controller == "quality_v1":
++                            raise RuntimeError(
++                                f"[QV1] {lam_s.numel()} weights for {per_sample_jsd.numel()} JSD rows"
++                            )
+                         _n = min(lam_s.numel(), per_sample_jsd.numel())
+                         lam_s = lam_s[:_n]
+                         per_sample_jsd = per_sample_jsd[:_n]
+@@ -2483,6 +2411,9 @@
+                             _f.write(_json.dumps(_row) + "\n")
+ 
+             except ValueError as e:
++                if self.adaptive_controller == "quality_v1":
++                    # Never let just one rank skip the subsequent collective.
++                    raise
+                 if "do not match" in str(e):
+                     import logging
+                     logging.warning(f"[OPD] Teacher token mismatch, skipping JSD: {e}")
+--- a/run_ablation_quality_v1.sh
++++ b/run_ablation_quality_v1.sh
+@@ -2,8 +2,8 @@
+ # 消融实验: quality_v1 控制器 + teacher_tiou_mode=generate
+ #
+ # 用法:
+-#   bash run_ablation_quality_v1.sh [BASE] [LR] [SUFFIX]
+-#   bash run_ablation_quality_v1.sh /dockerdata/zhenjunchen/models/mix157c200-s5 8e-7 -ablation-qv1-75
++#   bash run_ablation_quality_v1.sh BASE [LR] [SUFFIX]
++#   bash run_ablation_quality_v1.sh /dockerdata/zhenjunchen/models/mix157c200-s5 6.7e-7 -ablation-qv1-75
+ #
+ # 本脚本会:
+ #   1) 从主流 run_timelens2_9b_train300v2.sh 派生一个消融版启动脚本(不改主流)
+@@ -11,8 +11,8 @@
+ #   3) 启动训练
+ set -uo pipefail
+ 
+-BASE="${1:-/dockerdata/zhenjunchen/models/mix157c200-s5}"
+-LR="${2:-8e-7}"
++BASE="${1:?Pass an explicit BASE checkpoint directory}"
++LR="${2:-${V5_LR:-6.7e-7}}"
+ SUFFIX="${3:--ablation-qv1-gen-75}"
+ 
+ LOC=/dockerdata/zhenjunchen/code/Temporal-ZwZ-v5
+@@ -46,10 +46,11 @@
+ from pathlib import Path
+ d = Path(sys.argv[1])
+ idx = json.loads((d/"model.safetensors.index.json").read_text())
++if not idx.get("weight_map"): raise SystemExit("FATAL: empty weight_map")
+ miss = [f for f in set(idx.get("weight_map", {}).values()) if not (d/f).is_file()]
+ print("\n".join(miss))
+ PYEOF
+-)
++) || exit 1
+   if [ -n "$MISSING" ]; then
+     echo "FATAL: 分片模型缺文件:"; echo "$MISSING" | head -5; exit 1
+   fi
+@@ -60,10 +61,10 @@
+ pgrep -f 'train_opd_tvg.py' >/dev/null && { echo "FATAL: 已有训练进程在跑"; exit 1; }
+ 
+ # ---------- 派生消融启动脚本 ----------
+-cp "$SRC_SH" "$ABL_SH"
++cp "$SRC_SH" "$ABL_SH" || exit 1
+ 
+ # margin 改 +0.05(和主流 b/d 两次 RL 对齐)
+-sed -i 's|--teacher_advantage_margin -0.05|--teacher_advantage_margin 0.05|' "$ABL_SH"
++sed -i 's|--teacher_advantage_margin -0.05|--teacher_advantage_margin 0.05|' "$ABL_SH" || exit 1
+ 
+ # ⚠️ 注意: _v5_base.sh(被 source)里已经有这些参数:
+ #     --kl_weight 1.0 / --dead_rescue_enabled True / --adaptive_controller paper
+@@ -79,20 +80,25 @@
+ anchor = '  --name_suffix "${V5_NAME_SUFFIX:--timelens2-9b-train300v2}" \\'
+ if anchor not in t:
+     print('FATAL: 找不到 --name_suffix 锚点'); sys.exit(1)
+-inject = """  --teacher_tiou_mode "${ABL_TIOU_MODE:-generate}" \\
++inject = """  --learning_rate "${V5_LR:?missing V5_LR}" \\
++  --warmup_steps "${V5_WARMUP:?missing V5_WARMUP}" \\
++  --lr_scheduler_type "${V5_SCHED:?missing V5_SCHED}" \\
++  --max_steps "${V5_MAX_STEPS:?missing V5_MAX_STEPS}" \\
++  --save_steps "${V5_SAVE_STEPS:?missing V5_SAVE_STEPS}" \\
++  --teacher_tiou_mode "${ABL_TIOU_MODE:-generate}" \\
+   --teacher_rollout_mode sample \\
+   --teacher_rollout_batch "${ABL_ROLL_BATCH:-2}" \\
+   --teacher_gen_max_new_tokens 48 \\
+-  --teacher_gen_oom_backoff True \\
+-  --teacher_gen_min_chunk 1 \\
++  --teacher_gen_oom_backoff "${ABL_OOM_BACKOFF:-True}" \\
++  --teacher_gen_min_chunk "${ABL_MIN_CHUNK:-1}" \\
+   --teacher_tiou_hybrid "${ABL_HYBRID:-False}" \\
+   --adaptive_controller "${ABL_CTRL:-quality_v1}" \\
+   --quality_v1_margin "${ABL_MARGIN:-0.05}" \\
+   --quality_v1_t_min "${ABL_T_MIN:-0.4}" \\
+   --quality_v1_t_dead "${ABL_T_DEAD:-0.6}" \\
+-  --quality_v1_lambda_no_edge 0.0 \\
+-  --quality_v1_lambda_normal 1.0 \\
+-  --quality_v1_lambda_dead 2.0 \\
++  --quality_v1_lambda_no_edge "${ABL_W0:-0.0}" \\
++  --quality_v1_lambda_normal "${ABL_W1:-1.0}" \\
++  --quality_v1_lambda_dead "${ABL_W2:-2.0}" \\
+   --kl_weight "${ABL_KL:-1.0}" \\
+   --dead_rescue_enabled False \\
+ """
+@@ -116,8 +122,8 @@
+   T300V2_ANNO=$SHARED/data/PICK_train300v2/h20_local/v5_train.jsonl \
+   T300V2_REF=$SHARED/data/PICK_train300v2/h20_local/v5_ref.jsonl \
+   TL2_MODEL_PATH="$BASE" \
+-  V5_LR="$LR" V5_SCHED=constant_with_warmup V5_WARMUP=5 \
+-  V5_MAX_STEPS=75 V5_SAVE_STEPS=25 \
++  V5_LR="$LR" V5_SCHED="${V5_SCHED:-constant}" V5_WARMUP="${V5_WARMUP:-0}" \
++  V5_MAX_STEPS="${V5_MAX_STEPS:-75}" V5_SAVE_STEPS="${V5_SAVE_STEPS:-25}" \
+   V5_NAME_SUFFIX="$SUFFIX" \
+   ABL_TIOU_MODE="${ABL_TIOU_MODE:-generate}" \
+   ABL_HYBRID="${ABL_HYBRID:-False}" \

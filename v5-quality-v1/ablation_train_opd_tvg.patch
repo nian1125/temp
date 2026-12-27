@@ -1,0 +1,67 @@
+--- orig/train_opd_tvg.py	2026-12-27 20:46:05.802887709 +0800
++++ zwz/train/train_opd_tvg.py	2026-12-27 21:16:36.593109967 +0800
+@@ -245,6 +245,46 @@
+         default=2.0,
+         metadata={"help": "λ_g when teacher有优势且组内全零 (论文=2)"},
+     )
++    # ================= [消融 quality_v1] 新增参数 =================
++    quality_v1_margin: float = field(
++        default=0.05,
++        metadata={"help": "[quality_v1] T <= S + margin -> weight=0.0"},
++    )
++    quality_v1_t_min: float = field(
++        default=0.4,
++        metadata={"help": "[quality_v1] T < t_min -> weight=0.0 (教师本身太弱, 不蒸馏)"},
++    )
++    quality_v1_t_dead: float = field(
++        default=0.6,
++        metadata={"help": "[quality_v1] 学生全零 且 T >= t_dead -> weight=2.0"},
++    )
++    quality_v1_lambda_no_edge: float = field(
++        default=0.0,
++        metadata={"help": "[quality_v1] 无优势/教师太弱/评分失败 时的权重"},
++    )
++    quality_v1_lambda_dead: float = field(
++        default=2.0,
++        metadata={"help": "[quality_v1] 学生全零且教师够强 时的权重"},
++    )
++    quality_v1_lambda_normal: float = field(
++        default=1.0,
++        metadata={"help": "[quality_v1] 其余情况的权重"},
++    )
++    teacher_tiou_hybrid: bool = field(
++        default=False,
++        metadata={"help": "[消融] teacher_tiou_mode=generate 时, 仅对 all-zero 组用 generate, "
++                          "其余组用 forced(便宜), 降低计算成本"},
++    )
++    teacher_gen_oom_backoff: bool = field(
++        default=True,
++        metadata={"help": "[消融] generate OOM 时自动把 chunk 砍半重试"},
++    )
++    teacher_gen_min_chunk: int = field(
++        default=1,
++        metadata={"help": "[消融] OOM 回退的最小 chunk(砍到这个值仍失败则放弃该组)"},
++    )
++    # ================= [消融 quality_v1] 结束 =================
++
+     controller_skip_zero: bool = field(
+         default=True,
+         metadata={"help": "λ全0的切片跳过teacher forward(纯省算力, 数学结果不变)"},
+@@ -482,6 +522,17 @@
+         controller_lambda_no_edge=opd_args.controller_lambda_no_edge,
+         controller_lambda_dead=opd_args.controller_lambda_dead,
+         controller_skip_zero=opd_args.controller_skip_zero,
++        # ---- [消融 quality_v1] 透传 ----
++        quality_v1_margin=opd_args.quality_v1_margin,
++        quality_v1_t_min=opd_args.quality_v1_t_min,
++        quality_v1_t_dead=opd_args.quality_v1_t_dead,
++        quality_v1_lambda_no_edge=opd_args.quality_v1_lambda_no_edge,
++        quality_v1_lambda_dead=opd_args.quality_v1_lambda_dead,
++        quality_v1_lambda_normal=opd_args.quality_v1_lambda_normal,
++        teacher_tiou_hybrid=opd_args.teacher_tiou_hybrid,
++        teacher_gen_oom_backoff=opd_args.teacher_gen_oom_backoff,
++        teacher_gen_min_chunk=opd_args.teacher_gen_min_chunk,
++        # ---- [消融 quality_v1] 结束 ----
+         teacher_rollout_mode=opd_args.teacher_rollout_mode,
+         teacher_rollout_n=opd_args.teacher_rollout_n,
+         teacher_rollout_batch=opd_args.teacher_rollout_batch,
