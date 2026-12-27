@@ -59,3 +59,13 @@ bash scripts/run_opd_tvg_h20_v4_controller.sh   # v4real-m005
 用于对照「独立 generate 打分 + quality_v1 三档权重」是否优于「forced 打分 + paper 二档」。
 
 详见各目录 README。
+
+---
+
+## 评测代码（2026-12-28 新增）
+
+| 目录 | 内容 |
+|---|---|
+| [`eval/`](eval/) | v5 配套评测：`batch_eval_tasklist.sh`（主脚本）+ `f_auto_eval_b.sh`（自动评测）+ `d_setup_pg_v3s20.sh`（幂等准备）+ `oneclick_quality_v1.sh`（消融一键启动）+ `eval_dataloader.py`（核心） |
+
+详见 [`eval/README.md`](eval/README.md) —— 含 checkpoint 评测前的必需修复（补 tokenizer/processor、拆 `preprocessor_config.json`、`use_cache=True`）和 5 个已知坑。
